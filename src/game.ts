@@ -1,24 +1,37 @@
 import { FunkAudioEngine } from './audio';
 import { generateChartForTrack } from './chartGenerator';
-import { DIFFICULTIES, getLaneKeys } from './difficulties';
+import { getLaneKeys } from './difficulties';
+import {
+  buildRunConfig,
+  loadPlaySetup,
+  MODIFIERS,
+  savePlaySetup,
+} from './playSetup';
 import { GameRenderer, LaneVisualState } from './renderer';
 import { GameSettings, getPaletteLanes, loadSettings, saveSettings } from './settings';
-import { CREO_TRACKS, CreoTrack, pickRandomCreoTrack } from './songs';
+import { CREO_TRACKS, CreoTrack, getCreoTrackById, pickRandomCreoTrack } from './songs';
 import {
-  DifficultyConfig,
-  DifficultyId,
   FloatingPopup,
   GameMode,
+  GameOverReason,
   HighScoreEntry,
   HitParticle,
   Judgment,
+  LaneCount,
   LaneIndex,
+  ModifierId,
   NoteBar,
+  PlaySetupConfig,
+  RunConfig,
   RunStats,
   ScreenState,
+  SongChoiceId,
+  SpeedChangeIndicator,
 } from './types';
 
-const STORAGE_KEY = 'rhythm_fnf_dfjk_highscores_v1';
+const STORAGE_KEY = 'rhythm_fnf_dfjk_highscores_v2';
+
+const RANDOM_SPEED_TIERS = [0.55, 0.7, 0.85, 1.0, 1.3, 1.52, 1.75] as const;
 
 export interface GameUiCallbacks {
   onStateChange: (state: ScreenState) => void;
@@ -32,19 +45,33 @@ export class RhythmGame {
 
   public state: ScreenState = 'menu';
   public isSettingsOpen = false;
+  public isPlaySetupOpen = false;
   public settings: GameSettings = loadSettings();
-  public selectedDifficulty: DifficultyId = 'normal';
-  public mode: GameMode = 'stage';
-  public currentTrack: CreoTrack = CREO_TRACKS[0];
-  private nextQueuedTrack: CreoTrack = pickRandomCreoTrack();
+  public playSetup: PlaySetupConfig = loadPlaySetup();
 
-  private config: DifficultyConfig = DIFFICULTIES.normal;
+  public mode: GameMode = this.playSetup.mode;
+  public config: RunConfig = buildRunConfig(this.playSetup);
+  public currentTrack: CreoTrack = CREO_TRACKS[0];
+  public gameOverReason: GameOverReason = 'hp';
+  private nextRandomTrack: CreoTrack = pickRandomCreoTrack();
+
   private currentBpm = 115;
   private leadInSec = 2.0;
   private totalDurationSec = 192;
   private generatedMeasures = 0;
   private endlessLoopIndex = 0;
   private nextNoteId = 1;
+
+  // Dynamic Scroll Speed Modifiers (Speed Ramp + Random Speed Changes)
+  private targetHitSpeedMult = 1.0;
+  private smoothedHitSpeedMult = 1.0;
+  private targetRandomSpeedMult = 1.0;
+  private smoothedRandomSpeedMult = 1.0;
+  private pendingRandomSpeedMult: number | null = null;
+  private nextSpeedShiftSongTime = 5.2;
+  private readonly speedWarningLeadSec = 1.65;
+  private speedShiftFlash = 0;
+  private lastShiftIsFaster = true;
 
   private notes: NoteBar[] = [];
   private lanes: LaneVisualState[] = Array.from({ length: 6 }, () => ({
@@ -79,8 +106,12 @@ export class RhythmGame {
     this.callbacks = callbacks;
     this.highScores = this.loadHighScores();
     this.bindInputListeners();
-    // Pre-fetch the first random Creo song right away so Start feels instantaneous
-    this.audio.preloadTrack(this.nextQueuedTrack);
+
+    const initialPreload =
+      this.playSetup.songChoice === 'random'
+        ? this.nextRandomTrack
+        : getCreoTrackById(this.playSetup.songChoice) ?? this.nextRandomTrack;
+    this.audio.preloadTrack(initialPreload);
   }
 
   public updateSettings(partial: Partial<GameSettings>): GameSettings {
@@ -94,12 +125,46 @@ export class RhythmGame {
     return this.settings;
   }
 
+  public updatePlaySetup(partial: Partial<PlaySetupConfig>): PlaySetupConfig {
+    this.playSetup = {
+      ...this.playSetup,
+      ...partial,
+      modifiers: partial.modifiers ? [...partial.modifiers] : [...this.playSetup.modifiers],
+    };
+    this.mode = this.playSetup.mode;
+    this.config = buildRunConfig(this.playSetup);
+    savePlaySetup(this.playSetup);
+
+    if (this.playSetup.songChoice !== 'random') {
+      const track = getCreoTrackById(this.playSetup.songChoice);
+      if (track) {
+        this.audio.preloadTrack(track);
+      }
+    } else {
+      this.audio.preloadTrack(this.nextRandomTrack);
+    }
+    return this.playSetup;
+  }
+
+  public toggleModifier(id: ModifierId): PlaySetupConfig {
+    const exists = this.playSetup.modifiers.includes(id);
+    const modifiers = exists
+      ? this.playSetup.modifiers.filter((m) => m !== id)
+      : [...this.playSetup.modifiers, id];
+    return this.updatePlaySetup({ modifiers });
+  }
+
+  public clearModifiers(): PlaySetupConfig {
+    return this.updatePlaySetup({ modifiers: [] });
+  }
+
   private freshStats(): RunStats {
     return {
       score: 0,
       combo: 0,
       maxCombo: 0,
       hp: 50,
+      notesHit: 0,
       counts: {
         SICK: 0,
         GOOD: 0,
@@ -113,8 +178,13 @@ export class RhythmGame {
     };
   }
 
-  public getHighScore(diff: DifficultyId, mode: GameMode): HighScoreEntry | null {
-    return this.highScores[`${diff}_${mode}`] ?? null;
+  public getHighScore(
+    laneCount: LaneCount = this.playSetup.laneCount,
+    mode: GameMode = this.playSetup.mode,
+    songChoice: SongChoiceId = this.playSetup.songChoice
+  ): HighScoreEntry | null {
+    const suffix = songChoice === 'random' ? 'all' : songChoice;
+    return this.highScores[`${laneCount}k_${mode}_${suffix}`] ?? null;
   }
 
   private loadHighScores(): Record<string, HighScoreEntry> {
@@ -127,19 +197,24 @@ export class RhythmGame {
   }
 
   private saveHighScore(cleared: boolean): void {
-    const key = `${this.selectedDifficulty}_${this.mode}`;
-    const prev = this.highScores[key];
     const acc = this.getAccuracy();
     const grade = this.getGrade();
+    const keysToUpdate = [
+      `${this.config.laneCount}k_${this.mode}_${this.currentTrack.id}`,
+      `${this.config.laneCount}k_${this.mode}_all`,
+    ];
 
-    const updated: HighScoreEntry = {
-      bestScore: Math.max(prev?.bestScore ?? 0, this.stats.score),
-      bestAccuracy: Math.max(prev?.bestAccuracy ?? 0, acc),
-      bestGrade: !prev || this.stats.score >= prev.bestScore ? grade : prev.bestGrade,
-      maxCombo: Math.max(prev?.maxCombo ?? 0, this.stats.maxCombo),
-      clears: (prev?.clears ?? 0) + (cleared ? 1 : 0),
-    };
-    this.highScores[key] = updated;
+    for (const key of keysToUpdate) {
+      const prev = this.highScores[key];
+      this.highScores[key] = {
+        bestScore: Math.max(prev?.bestScore ?? 0, this.stats.score),
+        bestAccuracy: Math.max(prev?.bestAccuracy ?? 0, acc),
+        bestGrade: !prev || this.stats.score >= prev.bestScore ? grade : prev.bestGrade,
+        maxCombo: Math.max(prev?.maxCombo ?? 0, this.stats.maxCombo),
+        clears: (prev?.clears ?? 0) + (cleared ? 1 : 0),
+      };
+    }
+
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(this.highScores));
     } catch {
@@ -147,26 +222,38 @@ export class RhythmGame {
     }
   }
 
-  public startRun(
-    diffId: DifficultyId = this.selectedDifficulty,
-    mode: GameMode = this.mode
-  ): void {
+  public startRun(setup: PlaySetupConfig = this.playSetup): void {
     (document.activeElement as HTMLElement | null)?.blur?.();
 
-    this.selectedDifficulty = diffId;
-    this.mode = mode;
-    this.config = DIFFICULTIES[diffId];
+    this.updatePlaySetup(setup);
+    this.isPlaySetupOpen = false;
+    this.mode = this.playSetup.mode;
+    this.config = buildRunConfig(this.playSetup);
+    this.gameOverReason = 'hp';
 
-    // Consume the pre-fetched random Creo track and immediately queue/preload the next random one!
-    this.currentTrack = this.nextQueuedTrack;
-    this.nextQueuedTrack = pickRandomCreoTrack();
-    this.audio.preloadTrack(this.nextQueuedTrack);
+    if (this.playSetup.songChoice === 'random') {
+      this.currentTrack = this.nextRandomTrack;
+      this.nextRandomTrack = pickRandomCreoTrack(this.currentTrack.id);
+      this.audio.preloadTrack(this.nextRandomTrack);
+    } else {
+      this.currentTrack = getCreoTrackById(this.playSetup.songChoice) ?? CREO_TRACKS[0];
+    }
 
     this.currentBpm = this.currentTrack.bpm;
 
     const secPerBeat = 60 / this.currentBpm;
     this.leadInSec = secPerBeat * 4; // 4-beat pre-song countdown (-leadInSec .. 0)
     this.endlessLoopIndex = 0;
+
+    // Reset dynamic speed modifiers
+    this.targetHitSpeedMult = 1.0;
+    this.smoothedHitSpeedMult = 1.0;
+    this.targetRandomSpeedMult = 1.0;
+    this.smoothedRandomSpeedMult = 1.0;
+    this.pendingRandomSpeedMult = null;
+    this.nextSpeedShiftSongTime = 5.0 + Math.random() * 2.2;
+    this.speedShiftFlash = 0;
+    this.lastShiftIsFaster = true;
 
     this.stats = this.freshStats();
     this.popups = [];
@@ -184,7 +271,7 @@ export class RhythmGame {
 
     const secPerMeasure = secPerBeat * 4;
     const fullTrackMeasures = Math.ceil(this.currentTrack.durationSec / secPerMeasure);
-    const initialMeasures = mode === 'endless' ? 16 : fullTrackMeasures;
+    const initialMeasures = this.mode === 'endless' ? 16 : fullTrackMeasures;
 
     const section = generateChartForTrack(
       this.config,
@@ -200,7 +287,7 @@ export class RhythmGame {
 
     this.totalDurationSec = this.currentTrack.durationSec;
 
-    this.audio.startTrack(this.currentTrack, this.leadInSec, mode === 'endless');
+    this.audio.startTrack(this.currentTrack, this.leadInSec, this.mode === 'endless');
     this.setState('playing');
   }
 
@@ -247,9 +334,14 @@ export class RhythmGame {
     return 'D';
   }
 
+  public getActiveModifiersSummary(): string {
+    if (this.config.modifiers.length === 0) return 'No Modifiers';
+    return this.config.modifiers.map((id) => `${MODIFIERS[id].icon} ${MODIFIERS[id].name}`).join(' • ');
+  }
+
   private bindInputListeners(): void {
     window.addEventListener('keydown', (e) => {
-      if (e.repeat || this.isSettingsOpen) return;
+      if (e.repeat || this.isSettingsOpen || this.isPlaySetupOpen) return;
 
       const key = e.key.toLowerCase();
 
@@ -268,7 +360,7 @@ export class RhythmGame {
       if (this.state === 'gameover' || this.state === 'results') {
         if (key === 'r' || key === 'enter') {
           e.preventDefault();
-          this.startRun(this.selectedDifficulty, this.mode);
+          this.startRun(this.playSetup);
           return;
         }
       }
@@ -339,22 +431,72 @@ export class RhythmGame {
       return;
     }
 
-    // 2. Search for the earliest unhit note in this lane within the catch window [-150ms, +180ms]
+    // 2. Search for the closest unhit note in this lane within its catch window:
+    //    - Normal notes: [-150ms, +180ms]
+    //    - Death notes:  [-115ms, +115ms]
     let targetNote: NoteBar | null = null;
+    let bestAbsDelta = Infinity;
     for (const note of this.notes) {
       if (note.lane !== lane || note.hit || note.missed) continue;
       const delta = note.time - songTime;
-      if (delta < -0.15) continue;
-      if (delta <= 0.18) {
-        targetNote = note;
+      if (delta > 0.19) break;
+
+      if (note.kind === 'death') {
+        if (delta >= -0.115 && delta <= 0.115) {
+          const absD = Math.abs(delta);
+          if (absD < bestAbsDelta) {
+            bestAbsDelta = absD;
+            targetNote = note;
+          }
+        }
+      } else {
+        if (delta >= -0.15 && delta <= 0.18) {
+          const absD = Math.abs(delta);
+          if (absD < bestAbsDelta) {
+            bestAbsDelta = absD;
+            targetNote = note;
+          }
+        }
       }
-      break;
     }
 
-    // 3. Valid note bar in range -> Score Judgment!
+    // 2b. Red & Black Death Note Hit -> Instant KO!
+    if (targetNote && targetNote.kind === 'death') {
+      targetNote.hit = true;
+      laneState.whiffFlash = 1.0;
+      this.stats.combo = 0;
+      this.stats.hp = 0;
+      this.stats.counts.MISS++;
+      this.stats.totalJudgedEvents++;
+      this.gameOverReason = 'deathNote';
+
+      this.spawnBurst(laneCenterX, receptorY, '#FF173A', 22);
+      this.spawnPopup(
+        'DEATH NOTE!',
+        'Instant KO',
+        '#FF1F44',
+        highwayX + highwayWidth / 2,
+        isUp ? receptorY + 108 : receptorY - 125,
+        1.14
+      );
+      this.audio.stopSong();
+      this.audio.playDeathNoteSound();
+      this.saveHighScore(false);
+      this.setState('gameover');
+      return;
+    }
+
+    // 3. Valid normal note bar in range -> Score Judgment!
     if (targetNote) {
       const absDelta = Math.abs(targetNote.time - songTime);
       targetNote.hit = true;
+      this.stats.notesHit++;
+
+      // Speed Ramp Modifier: speed gets faster for every note hit!
+      if (this.config.modifiers.includes('speedRamp')) {
+        const stepBoost = this.stats.notesHit <= 120 ? 0.0055 : 0.003;
+        this.targetHitSpeedMult = Math.min(2.65, this.targetHitSpeedMult + stepBoost);
+      }
 
       let judgment: Judgment;
       let points: number;
@@ -401,7 +543,7 @@ export class RhythmGame {
       }
 
       const comboMultiplier = 1 + Math.min(1.5, Math.floor(this.stats.combo / 15) * 0.15);
-      this.stats.score += Math.round(points * comboMultiplier);
+      this.stats.score += Math.round(points * comboMultiplier * this.config.scoreMultiplier);
       this.stats.hp = Math.max(0, Math.min(100, this.stats.hp + hpDelta));
       this.stats.counts[judgment]++;
       this.stats.totalJudgedWeight += weight;
@@ -451,9 +593,25 @@ export class RhythmGame {
 
     this.stats.combo = 0;
     this.stats.score = Math.max(0, this.stats.score - 120);
-    this.stats.hp = Math.max(0, this.stats.hp - this.config.whiffHpPenalty);
     this.stats.counts.SPAM++;
     this.stats.totalJudgedEvents++;
+
+    if (this.config.modifiers.includes('suddenDeath')) {
+      this.gameOverReason = 'suddenDeath';
+      this.stats.hp = 0;
+      this.spawnPopup(
+        'SUDDEN DEATH!',
+        'Ghost Whiff',
+        '#FF2E55',
+        laneCenterX,
+        isUp ? receptorY + 58 : receptorY - 58,
+        0.95
+      );
+      this.checkKo();
+      return;
+    }
+
+    this.stats.hp = Math.max(0, this.stats.hp - this.config.whiffHpPenalty);
 
     const laneMashing = this.laneWhiffTimes[lane].length >= 3;
     const globalMashing = this.globalWhiffTimes.length >= (this.config.laneCount === 6 ? 6 : 5);
@@ -553,13 +711,12 @@ export class RhythmGame {
     this.lastFramePerf = nowPerf;
 
     if (this.state === 'menu') {
-      const previewLaneCount = DIFFICULTIES[this.selectedDifficulty]?.laneCount ?? 4;
       this.renderer.renderMenuBackground(
         this.canvas.width,
         this.canvas.height,
         nowPerf / 1000,
         this.settings,
-        previewLaneCount
+        this.playSetup.laneCount
       );
       return;
     }
@@ -604,8 +761,17 @@ export class RhythmGame {
 
       if (!this.audio.isTrackLoading()) {
         this.updateCountdownTicks(songTime);
+        this.updateRandomSpeedModifier(songTime);
+        this.updateHealthDrainModifier(songTime, dt);
         this.updatePlayerNotesAndHolds(songTime, dt);
       }
+
+      // Smoothly interpolate dynamic scroll speed multipliers
+      this.smoothedHitSpeedMult +=
+        (this.targetHitSpeedMult - this.smoothedHitSpeedMult) * Math.min(1, dt * 14);
+      this.smoothedRandomSpeedMult +=
+        (this.targetRandomSpeedMult - this.smoothedRandomSpeedMult) * Math.min(1, dt * 6.2);
+
       this.updateVisualTimers(dt);
 
       // Check Stage Clear when the Creo song completes!
@@ -616,6 +782,12 @@ export class RhythmGame {
       }
     }
 
+    const activeSpeedMult = this.smoothedHitSpeedMult * this.smoothedRandomSpeedMult;
+    const effectiveScrollSpeed = Math.min(
+      1800,
+      Math.max(240, this.config.baseScrollSpeed * activeSpeedMult)
+    );
+    const speedIndicator = this.buildSpeedIndicator(songTime);
     const countdownText = this.getCountdownLabel(songTime);
     const visuals = this.audio.getVisualFrame();
 
@@ -626,7 +798,10 @@ export class RhythmGame {
       beatOffsetSec: this.currentTrack.beatOffsetSec,
       totalDurationSec: this.totalDurationSec,
       mode: this.mode,
-      difficulty: this.config,
+      runConfig: this.config,
+      effectiveScrollSpeed,
+      activeSpeedMult,
+      speedIndicator,
       settings: this.settings,
       trackTitle: this.currentTrack.title,
       trackArtist: this.currentTrack.artist,
@@ -645,10 +820,91 @@ export class RhythmGame {
     });
   }
 
+  private updateRandomSpeedModifier(songTime: number): void {
+    if (!this.config.modifiers.includes('randomSpeed')) return;
+    if (songTime < 2.2) return;
+    if (this.mode === 'stage' && songTime > this.totalDurationSec - 4.0 && this.pendingRandomSpeedMult === null) {
+      return;
+    }
+
+    // 1. Trigger advance Warning Indicator 1.65s before the speed change!
+    if (
+      this.pendingRandomSpeedMult === null &&
+      songTime >= this.nextSpeedShiftSongTime - this.speedWarningLeadSec
+    ) {
+      const candidates = RANDOM_SPEED_TIERS.filter(
+        (t) => Math.abs(t - this.targetRandomSpeedMult) >= 0.25
+      );
+      const nextMult = candidates[Math.floor(Math.random() * candidates.length)] ?? 1.0;
+      this.pendingRandomSpeedMult = nextMult;
+      this.lastShiftIsFaster = nextMult > this.targetRandomSpeedMult;
+      this.audio.playSpeedWarningSound(this.lastShiftIsFaster);
+    }
+
+    // 2. Apply the Speed Shift when countdown hits zero!
+    if (this.pendingRandomSpeedMult !== null && songTime >= this.nextSpeedShiftSongTime) {
+      this.targetRandomSpeedMult = this.pendingRandomSpeedMult;
+      this.pendingRandomSpeedMult = null;
+      this.speedShiftFlash = 1.0;
+      this.audio.playSpeedShiftSound(this.lastShiftIsFaster);
+      this.nextSpeedShiftSongTime = songTime + 6.5 + Math.random() * 4.0;
+    }
+  }
+
+  private buildSpeedIndicator(songTime: number): SpeedChangeIndicator | null {
+    if (!this.config.modifiers.includes('randomSpeed')) return null;
+
+    if (this.pendingRandomSpeedMult !== null) {
+      const countdownSec = Math.max(0, this.nextSpeedShiftSongTime - songTime);
+      const warningProgress = Math.max(
+        0,
+        Math.min(1, 1 - countdownSec / this.speedWarningLeadSec)
+      );
+      return {
+        phase: 'warning',
+        targetMultiplier: this.pendingRandomSpeedMult * this.targetHitSpeedMult,
+        isFaster: this.lastShiftIsFaster,
+        countdownSec,
+        warningProgress,
+        flashAlpha: 1,
+      };
+    }
+
+    if (this.speedShiftFlash > 0.02) {
+      return {
+        phase: 'active',
+        targetMultiplier: this.targetRandomSpeedMult * this.targetHitSpeedMult,
+        isFaster: this.lastShiftIsFaster,
+        countdownSec: 0,
+        warningProgress: 1,
+        flashAlpha: this.speedShiftFlash,
+      };
+    }
+
+    return null;
+  }
+
+  private updateHealthDrainModifier(songTime: number, dt: number): void {
+    if (!this.config.modifiers.includes('healthDrain') || songTime < 0.5) return;
+
+    // Only drain HP when active normal notes exist nearby (pauses fairly during song intros/breaks!)
+    let activePhrase = false;
+    for (const n of this.notes) {
+      if (n.time > songTime + 2.2) break;
+      if (n.kind === 'normal' && !n.hit && !n.missed && n.time >= songTime - 0.15) {
+        activePhrase = true;
+        break;
+      }
+    }
+    if (activePhrase) {
+      this.stats.hp = Math.max(0, this.stats.hp - 3.5 * dt);
+      this.checkKo();
+    }
+  }
+
   private updateCountdownTicks(songTime: number): void {
     if (songTime > 0.25) return;
     const beatDur = 60 / this.currentBpm;
-    // songTime runs from -4*beatDur up to 0
     const elapsedInCountdown = songTime + this.leadInSec;
     const beatIdx = Math.max(0, Math.floor(elapsedInCountdown / beatDur)); // 0, 1, 2, 3
     const stepRemaining = 3 - beatIdx;
@@ -683,13 +939,21 @@ export class RhythmGame {
     for (const note of this.notes) {
       if (note.time - songTime > 0.25) break;
 
+      // Death notes pass harmlessly once dodged past the lethal window!
+      if (note.kind === 'death') {
+        if (!note.hit && !note.missed && songTime - note.time > 0.12) {
+          note.missed = true;
+        }
+        continue;
+      }
+
       const noteCol = laneCols[note.lane] ?? laneCols[0];
       if (note.holding && !note.holdCompleted) {
         const endTime = note.time + note.duration;
         if (songTime >= endTime) {
           note.holding = false;
           note.holdCompleted = true;
-          this.stats.score += 100;
+          this.stats.score += Math.round(100 * this.config.scoreMultiplier);
           this.stats.hp = Math.min(100, this.stats.hp + 1.4);
           const cx = highwayX + note.lane * laneWidth + laneWidth / 2;
           this.spawnBurst(cx, receptorY, noteCol.glow, 6);
@@ -697,7 +961,7 @@ export class RhythmGame {
           if (endTime - songTime <= 0.11) {
             note.holding = false;
             note.holdCompleted = true;
-            this.stats.score += 80;
+            this.stats.score += Math.round(80 * this.config.scoreMultiplier);
           } else {
             note.holding = false;
             note.holdReleasedEarly = true;
@@ -706,7 +970,7 @@ export class RhythmGame {
             this.checkKo();
           }
         } else {
-          this.stats.score += Math.round(180 * dt);
+          this.stats.score += Math.round(180 * dt * this.config.scoreMultiplier);
           this.stats.hp = Math.min(100, this.stats.hp + 2.2 * dt);
           this.lanes[note.lane].hitFlash = Math.max(this.lanes[note.lane].hitFlash, 0.55);
           if (songTime - note.lastHoldTickTime >= 0.09) {
@@ -722,10 +986,25 @@ export class RhythmGame {
         this.stats.combo = 0;
         this.stats.counts.MISS++;
         this.stats.totalJudgedEvents++;
-        this.stats.hp = Math.max(0, this.stats.hp - this.config.missHpPenalty);
-        this.audio.playMissSound();
 
         const cx = highwayX + note.lane * laneWidth + laneWidth / 2;
+
+        if (this.config.modifiers.includes('suddenDeath')) {
+          this.gameOverReason = 'suddenDeath';
+          this.stats.hp = 0;
+          this.spawnPopup(
+            'SUDDEN DEATH!',
+            'Missed Note',
+            '#FF2E55',
+            cx,
+            isUp ? receptorY + 56 : receptorY - 52,
+            0.94
+          );
+          if (this.checkKo()) return;
+        }
+
+        this.stats.hp = Math.max(0, this.stats.hp - this.config.missHpPenalty);
+        this.audio.playMissSound();
         this.spawnPopup('Miss!', '', '#FF5C7A', cx, isUp ? receptorY + 56 : receptorY - 52, 0.88);
         if (this.checkKo()) return;
       }
@@ -734,6 +1013,7 @@ export class RhythmGame {
 
   private updateVisualTimers(dt: number): void {
     this.spamHeat = Math.max(0, this.spamHeat - dt * 0.28);
+    this.speedShiftFlash = Math.max(0, this.speedShiftFlash - dt * 1.25);
 
     for (const l of this.lanes) {
       l.hitFlash = Math.max(0, l.hitFlash - dt * 6.5);

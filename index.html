@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Rhythm! — 4K Downscroll Bar Battle</title>
+    <title>Rhythm! — 4K &amp; 6K Arcade Bar Battle</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -69,9 +69,9 @@
       </button>
     </div>
 
-    <!-- MAIN MENU OVERLAY -->
+    <!-- CLEAN HOME SCREEN OVERLAY (No Difficulties — Press Play! to Open Setup Menu) -->
     <div id="menu-screen" class="overlay-screen">
-      <div class="menu-shell">
+      <div class="menu-shell home-shell">
         <div class="hero-header">
           <div id="hero-pill-tag" class="pill-tag">4-KEY DOWNSCROLL BAR FUNK</div>
           <h1 class="logo-title">Rhythm<span>!</span></h1>
@@ -80,26 +80,9 @@
           </p>
         </div>
 
-        <!-- Glossy Candy DFJK Legend + Anti-Spam Notice -->
+        <!-- Glossy Candy Key Legend + Anti-Spam Notice -->
         <div class="controls-banner">
-          <div id="menu-demo-lanes" class="key-bars-demo">
-            <div class="demo-lane">
-              <div class="demo-bar theme-green"><span class="shine-dots mini"></span></div>
-              <kbd class="theme-green">D</kbd>
-            </div>
-            <div class="demo-lane">
-              <div class="demo-bar theme-cyan"><span class="shine-dots mini"></span></div>
-              <kbd class="theme-cyan">F</kbd>
-            </div>
-            <div class="demo-lane">
-              <div class="demo-bar theme-gold"><span class="shine-dots mini"></span></div>
-              <kbd class="theme-gold">J</kbd>
-            </div>
-            <div class="demo-lane">
-              <div class="demo-bar theme-berry"><span class="shine-dots mini"></span></div>
-              <kbd class="theme-berry">K</kbd>
-            </div>
-          </div>
+          <div id="menu-demo-lanes" class="key-bars-demo"></div>
           <div class="antispam-callout">
             <span class="shield-pill">No-Spam Guard</span>
             <p>
@@ -109,34 +92,8 @@
           </div>
         </div>
 
-        <!-- Mode & Scroll Direction Selector Row -->
-        <div class="mode-row">
-          <span class="section-title">Pick Difficulty</span>
-          <div class="mode-controls-wrap">
-            <div class="mode-toggle" role="group" aria-label="Scroll Direction">
-              <button class="scroll-dir-btn jelly-pill-sm theme-cyan" data-scroll-dir="down">
-                <span class="shine-dots mini"></span>⬇ Downscroll
-              </button>
-              <button class="scroll-dir-btn jelly-pill-sm theme-slate" data-scroll-dir="up">
-                <span class="shine-dots mini"></span>⬆ Upscroll
-              </button>
-            </div>
-            <div class="mode-toggle" role="group" aria-label="Game Mode">
-              <button class="mode-btn jelly-pill-sm theme-green active" data-mode="stage">
-                <span class="shine-dots mini"></span>Stage Battle
-              </button>
-              <button class="mode-btn jelly-pill-sm theme-slate" data-mode="endless">
-                <span class="shine-dots mini"></span>Endless
-              </button>
-            </div>
-          </div>
-        </div>
-
-        <!-- 4 Glossy 3D Difficulty Cards -->
-        <div id="difficulty-grid" class="difficulty-grid"></div>
-
         <!-- Signature ui1.png Action Row: [Gear Settings] [  Play!  ] -->
-        <div class="ui1-action-row">
+        <div class="ui1-action-row home-action-row">
           <button id="btn-settings-menu" class="jelly-btn jelly-circle theme-green" title="Customize Notes, Volume &amp; Theme" aria-label="Settings">
             <span class="shine-dots"></span>
             <svg viewBox="0 0 64 64" width="36" height="36" aria-hidden="true">
@@ -161,7 +118,7 @@
         <div class="creo-credits-bar">
           <span class="creo-pill">♪ Music by Creo</span>
           <span class="creo-tracks">
-            Randomly plays <strong>Sphere</strong> &bull; <strong>Lost</strong> &bull;
+            Featuring <strong>Sphere</strong> &bull; <strong>Lost</strong> &bull;
             <strong>Dimension</strong> &bull; <strong>Epilogue</strong>
           </span>
           <span class="creo-links">
@@ -173,21 +130,143 @@
       </div>
     </div>
 
-    <!-- PAUSE OVERLAY (Styled directly after ui1.png!) -->
+    <!-- PLAY SETUP MENU (Appears when pressing Play! on the Home Screen) -->
+    <div id="play-setup-screen" class="overlay-screen setup-overlay hidden">
+      <div class="menu-shell play-setup-shell">
+        <div class="setup-header-row">
+          <div>
+            <div class="pill-tag">GAME SETUP</div>
+            <h2 class="bubble-heading setup-heading">Play Menu</h2>
+          </div>
+          <div class="setup-header-right">
+            <div id="setup-best-record" class="setup-record-pill">No record yet</div>
+            <button id="btn-x-setup" class="jelly-btn jelly-squircle jelly-sm-icon theme-berry" title="Back to Home (ESC)" aria-label="Close Play Menu">
+              <span class="shine-dots mini"></span>
+              <svg viewBox="0 0 64 64" width="22" height="22" aria-hidden="true">
+                <path
+                  d="M20 20L44 44M44 20L20 44"
+                  fill="none"
+                  stroke="#ffffff"
+                  stroke-width="11"
+                  stroke-linecap="round"
+                />
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <!-- 1. Key Mode (4 Key / 6 Key) + Game Mode (Stage / Endless) -->
+        <div class="setup-split-row">
+          <div class="setup-card">
+            <div class="setup-card-head">
+              <span class="settings-label">Keys</span>
+              <span id="setup-keys-hint" class="setup-sub-hint">D &middot; F &middot; J &middot; K</span>
+            </div>
+            <div class="setup-choice-duo" role="group" aria-label="Key Count">
+              <button type="button" class="lane-count-btn setup-choice-btn" data-lanes="4">
+                <span class="choice-main">4 Key</span>
+                <span class="choice-sub">D F J K</span>
+              </button>
+              <button type="button" class="lane-count-btn setup-choice-btn" data-lanes="6">
+                <span class="choice-main">6 Key</span>
+                <span class="choice-sub">S D F J K L</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="setup-card">
+            <div class="setup-card-head">
+              <span class="settings-label">Mode</span>
+              <span id="setup-mode-hint" class="setup-sub-hint">Clear full track</span>
+            </div>
+            <div class="setup-choice-duo" role="group" aria-label="Game Mode">
+              <button type="button" class="setup-mode-btn setup-choice-btn" data-setup-mode="stage">
+                <span class="choice-main">Stage</span>
+                <span class="choice-sub">Full Song Clear</span>
+              </button>
+              <button type="button" class="setup-mode-btn setup-choice-btn" data-setup-mode="endless">
+                <span class="choice-main">Endless</span>
+                <span class="choice-sub">Infinite Loop</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 2. Song Selector (Random + Sphere, Lost, Dimension, Epilogue) -->
+        <div class="setup-card">
+          <div class="setup-card-head">
+            <span class="settings-label">Song</span>
+            <span class="setup-sub-hint">♪ Music by Creo &bull; Beat-Synced Charts</span>
+          </div>
+          <div id="song-select-grid" class="song-select-grid"></div>
+        </div>
+
+        <!-- 3. Scroll Speed + Quick Presets + Scroll Direction -->
+        <div class="setup-card">
+          <div class="setup-card-head">
+            <div class="speed-title-wrap">
+              <span class="settings-label">Scroll Speed</span>
+              <span id="val-scroll-speed" class="slider-val">600 px/s &bull; 1.00x</span>
+            </div>
+            <div class="mode-toggle" role="group" aria-label="Scroll Direction">
+              <button type="button" class="scroll-dir-btn jelly-pill-xs theme-cyan" data-scroll-dir="down">
+                ⬇ Downscroll
+              </button>
+              <button type="button" class="scroll-dir-btn jelly-pill-xs theme-slate" data-scroll-dir="up">
+                ⬆ Upscroll
+              </button>
+            </div>
+          </div>
+          <input id="slider-scroll-speed" class="jelly-slider speed-slider" type="range" min="360" max="1150" step="10" value="600" />
+          <div id="speed-preset-row" class="speed-preset-row"></div>
+        </div>
+
+        <!-- 4. Modifiers Multi-Select Grid -->
+        <div class="setup-card">
+          <div class="setup-card-head">
+            <div>
+              <span class="settings-label">Modifiers</span>
+              <span class="setup-sub-hint">Toggle one or stack multiple challenge mods!</span>
+            </div>
+            <div class="mod-head-actions">
+              <button id="btn-clear-mods" type="button" class="clear-mods-btn hidden">Clear</button>
+              <span id="mod-multiplier-badge" class="mod-mult-pill">0 Active &bull; 1.00x Score</span>
+            </div>
+          </div>
+          <div id="modifier-grid" class="modifier-grid"></div>
+        </div>
+
+        <!-- Footer: [Back] + [Start!] -->
+        <div class="setup-footer">
+          <button id="btn-back-setup" type="button" class="jelly-pill-sm theme-slate">
+            &larr; Back
+          </button>
+          <button id="btn-launch-run" type="button" class="jelly-btn jelly-wide setup-go-btn theme-green">
+            <span class="shine-dots"></span>
+            <span class="btn-label setup-go-label">Start!</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- PAUSE OVERLAY -->
     <div id="pause-screen" class="overlay-screen hidden">
       <div class="modal-shell">
         <h2 class="bubble-heading">Paused</h2>
         <p id="pause-track-credit" class="modal-sub">♪ Song: Creo — Dimension</p>
 
         <div class="pause-Quick-row">
+          <button id="btn-setup-pause" class="jelly-pill-sm theme-gold">
+            <span class="shine-dots mini"></span>🎛 Play Menu
+          </button>
           <button id="btn-settings-pause" class="jelly-pill-sm theme-cyan">
-            <span class="shine-dots mini"></span>⚙ Customize Notes &amp; Volume
+            <span class="shine-dots mini"></span>⚙ Settings
           </button>
         </div>
 
-        <!-- Exact ui1.png 3-button layout: [Circle Gear/Refresh] [Wide Green = Resume] [Squircle X = Menu] -->
+        <!-- Exact ui1.png 3-button layout: [Circle Refresh] [Wide Green = Resume] [Squircle X = Menu] -->
         <div class="ui1-trio-bar">
-          <button id="btn-restart-pause" class="jelly-btn jelly-circle theme-gold" title="New Randomized Track">
+          <button id="btn-restart-pause" class="jelly-btn jelly-circle theme-gold" title="Restart Run">
             <span class="shine-dots"></span>
             <svg viewBox="0 0 64 64" width="32" height="32" aria-hidden="true">
               <path
@@ -213,7 +292,7 @@
             <span class="btn-label">Resume</span>
           </button>
 
-          <button id="btn-menu-pause" class="jelly-btn jelly-squircle theme-berry" title="Exit to Menu">
+          <button id="btn-menu-pause" class="jelly-btn jelly-squircle theme-berry" title="Exit to Home">
             <span class="shine-dots"></span>
             <svg viewBox="0 0 64 64" width="30" height="30" aria-hidden="true">
               <path
@@ -227,19 +306,20 @@
           </button>
         </div>
         <div class="trio-captions">
-          <span>New Song</span>
+          <span id="pause-restart-caption">Retry</span>
           <span>Continue (ESC)</span>
-          <span>Menu</span>
+          <span>Home</span>
         </div>
       </div>
     </div>
 
-    <!-- RESULTS / GAME OVER OVERLAY (Featuring the exact ui1.png [Gear] [Again] [X] trio!) -->
+    <!-- RESULTS / GAME OVER OVERLAY -->
     <div id="results-screen" class="overlay-screen hidden">
       <div class="modal-shell results-shell">
         <div id="res-badge" class="pill-tag">STAGE COMPLETE</div>
         <h2 id="res-title" class="bubble-heading">Track Cleared!</h2>
         <p id="res-track-credit" class="modal-sub track-credit-sub">♪ Music by Creo</p>
+        <div id="res-setup-tags" class="res-setup-tags"></div>
 
         <div class="grade-showcase">
           <div id="res-grade" class="grade-orb theme-green">
@@ -273,6 +353,12 @@
           <div class="bd-item" style="--bd-col: #ff2e55"><span>Spam</span><strong id="bd-spam">0</strong></div>
         </div>
 
+        <div class="results-quick-row">
+          <button id="btn-setup-results" type="button" class="jelly-pill-sm theme-gold">
+            <span class="shine-dots mini"></span>🎛 Change Song / Speed / Modifiers
+          </button>
+        </div>
+
         <!-- EXACT ui1.png 3-Button Bar: [Circle Gear = Settings] [   Again   ] [Squircle X = Menu] -->
         <div class="ui1-trio-bar">
           <button id="btn-gear-results" class="jelly-btn jelly-circle theme-green" title="Settings">
@@ -294,7 +380,7 @@
             <span class="btn-label">Again</span>
           </button>
 
-          <button id="btn-menu-results" class="jelly-btn jelly-squircle theme-green" title="Back to Menu">
+          <button id="btn-menu-results" class="jelly-btn jelly-squircle theme-green" title="Back to Home">
             <span class="shine-dots"></span>
             <svg viewBox="0 0 64 64" width="32" height="32" aria-hidden="true">
               <path
@@ -332,7 +418,7 @@
           </button>
         </div>
 
-        <!-- Live Animated 4-Lane Preview Strip -->
+        <!-- Live Animated Lane Preview Strip -->
         <div class="preview-card">
           <div class="preview-label-row">
             <span class="settings-label">Live Note Preview</span>

@@ -1,6 +1,6 @@
 # Rhythm! 🎵⚡
 
-A **Friday Night Funkin'**-inspired 4-key arcade rhythm battle game styled with glossy 3D pill & squircle UI, where **randomized beat-locked horizontal bars** scroll **downward** toward your **D · F · J · K** catcher bars—synced to randomly selected tracks by **Creo**.
+A **Friday Night Funkin'**-inspired 4-key & 6-key arcade rhythm battle game styled with glossy 3D pill & squircle UI, where **randomized beat-locked notes** scroll toward your **D · F · J · K** (or **S · D · F · J · K · L**) catchers—synced to tracks by **Creo**.
 
 ## Music Credits — Creo 🎷
 
@@ -15,34 +15,40 @@ Official links: [creo-music.com](https://creo-music.com) · [Creo on Newgrounds]
 
 ## Features
 
-- **Random Song Selection & Music-Synced Visualizer Across 4 Creo Tracks**:
-  - Every run randomly selects one of Creo's 4 songs and generates a fresh 4-key or 6-key chart locked to that song's exact BPM, beat offset, and audio energy envelope.
-  - Full-screen WebAudio spectrum & beat-synced visualizer background that shifts colors on every beat/measure and cycles through 4 geometric pattern modes (polygon shockwaves, concert laser equalizers, kaleidoscope diamond waves, and sunburst bokeh rays) on musical phrase changes.
-- **Downscroll or Upscroll + 4K & 6K Highways (`D F J K` & `S D F J K L`)**:
-  - Toggle freely between **Downscroll** (mania style, receptors at bottom) and **Upscroll** (classic FNF style, receptors at top) right from the Main Menu or Settings modal.
-  - **4-Key Difficulties**: **Easy**, **Normal**, **Hard**, and **Insane** (`D · F · J · K`).
-  - **6-Key Difficulties**: **Psychopath (6 Keys)** and **Impossible (6 Keys)** (`S · D · F · J · K · L`) featuring full 6-lane sweeping stairs, split-hand trills, and triple-bar chords.
-  - Playable in both **Stage Battle** and **Endless** modes.
+- **Clean Home Screen & Customizable Play Menu**:
+  - Press **Play!** on the Home Screen to open the **Play Menu**, where you can mix and match:
+    - **Key Count**: **4 Key** (`D · F · J · K`) or **6 Key** (`S · D · F · J · K · L`).
+    - **Game Mode**: **Stage** (clear full track) or **Endless** (seamless infinite loop).
+    - **Song Selection**: Pick **Random** or choose directly from **Sphere**, **Lost**, **Dimension**, or **Epilogue**.
+    - **Scroll Speed & Direction**: Smooth slider (`360–1150 px/s`), one-click speed presets (`Chill` to `Ludicrous`), and **Downscroll / Upscroll** toggle.
+    - **Stackable Modifiers** (with score multiplier bonuses):
+      - 🚀 **Speed Ramp**: Scroll speed gets faster for every note you hit.
+      - 💀 **Death Notes**: Red & black hazard notes—let them pass safely or get instantly KO'd on hit!
+      - ⚡ **Random Speeds**: Dynamic scroll speed surges & slowdowns with advance countdown warning indicators and animated highway chevrons.
+      - 👻 **Ghost Fade**: Notes cloak and fade invisible before reaching your catchers.
+      - 🌊 **Wave Notes**: Notes weave side-to-side in a sine wave down the highway.
+      - 🩸 **Vampire Drain**: Constant HP drain during active beats—keep hitting notes to survive.
+      - 🔥 **Overdrive**: Unleashes dense 16th bullet streams, stairs, and extra multi-note chords.
+      - 💥 **Sudden Death**: 1 Miss or Ghost Spam = Instant KO.
+- **Music-Synced Visualizer Background**:
+  - Full-screen WebAudio spectrum & beat-synced visualizer background that shifts colors on every beat/measure and cycles through 4 geometric pattern modes on musical phrase changes.
 - **Strict Anti-Spam Mechanics**:
-  - **No Ghost Tapping**: Pressing `D`, `F`, `J`, or `K` with no note in the catch window triggers an immediate **Ghost Whiff** (resets combo, deducts score & health, and lowers accuracy).
-  - **OS Key-Repeat Filtering**: Holding a key down never auto-fires extra hits.
-  - **Bar Jam Lockout**: Rapid empty-lane mashing fills the **No-Spam Guard** meter and temporarily **jams** the spammed catcher bar(s) with an extra health penalty.
+  - **No Ghost Tapping**: Pressing a lane key with no note in the catch window triggers a **Ghost Whiff** (resets combo, deducts score & health, and lowers accuracy).
+  - **Bar Jam Lockout**: Rapid empty-lane mashing fills the **No-Spam Guard** meter and temporarily **jams** the spammed catcher bar(s).
 - **Full Customization Settings (Persisted in `localStorage`)**:
-  - **Note Shapes**: Switch between **Glossy Bar**, **Jelly Orb**, **Crystal Gem**, and **Funk Arrow** (`◀ ▼ ▲ ▶`) with a live animated 4-lane preview.
-  - **Note Color Palettes**: Choose from **Candy Classic**, **Cyber Neon**, **Pastel Pop**, **Solar Sunset**, or **2-Hand Split**.
-  - **Independent Volume Controls**: Real-time sliders for **Master Volume**, **Music Volume (Creo)**, and **Hit SFX Volume**.
-  - **Dark & Light Modes**: Switch between **Dark Slate** and **Light Cloud** themes across both UI menus and gameplay canvas.
+  - **Note Shapes**: **Glossy Bar**, **Jelly Orb**, **Crystal Gem**, and **Funk Arrow** (`◀ ▼ ▲ ▶`).
+  - **Note Color Palettes**: **Candy Classic**, **Cyber Neon**, **Pastel Pop**, **Solar Sunset**, or **2-Hand Split**.
+  - **Independent Volume Controls** & **Dark / Light Modes**.
 
 ## Controls
 
 | Key | Action |
 | :--- | :--- |
-| `D` `F` `J` `K` | Activate 4-Key Catcher Receptors (**Easy** – **Insane**) |
-| `S` `D` `F` `J` `K` `L` | Activate 6-Key Catcher Receptors (**Psychopath** & **Impossible**) |
-| `1`–`6` / Arrow Keys | Select Difficulty on Menu |
-| `Enter` / `Space` | Start Selected Track |
-| `Esc` | Pause / Resume |
-| `R` | Quick Retry (randomly selects a Creo song & generates a new chart) |
+| `D` `F` `J` `K` | Activate 4-Key Catcher Receptors |
+| `S` `D` `F` `J` `K` `L` | Activate 6-Key Catcher Receptors |
+| `Enter` / `Space` | Open Play Menu (from Home) / Start Run (from Play Menu) |
+| `Esc` | Close Modal / Pause / Resume |
+| `R` | Quick Retry with Current Play Setup |
 | `M` | Mute / Unmute Sound |
 
 ## Run Locally

@@ -1,5 +1,5 @@
 import { CreoTrack, getTrackEnergyAt } from './songs';
-import { DifficultyConfig, LaneIndex, NoteBar, RivalNote } from './types';
+import { LaneIndex, NoteBar, RivalNote, RunConfig } from './types';
 
 export interface GeneratedSection {
   playerNotes: NoteBar[];
@@ -8,21 +8,13 @@ export interface GeneratedSection {
   endMeasure: number;
 }
 
-const MIN_SAME_LANE_SEC: Record<DifficultyConfig['id'], number> = {
-  easy: 0.24,
-  normal: 0.19,
-  hard: 0.155,
-  insane: 0.13,
-  psychopath: 0.112,
-  impossible: 0.095,
-};
-
 /**
  * Generates randomized, beat-locked falling note patterns (4K DFJK or 6K SDFJKL)
- * synced to a real Creo MP3 track's exact BPM, beat phase offset, and RMS energy envelope!
+ * synced to a real Creo MP3 track's exact BPM, beat phase offset, and RMS energy envelope,
+ * plus optional Overdrive streams and Red & Black Death Notes!
  */
 export function generateChartForTrack(
-  config: DifficultyConfig,
+  config: RunConfig,
   track: CreoTrack,
   startMeasure: number,
   measureCount: number,
@@ -32,6 +24,9 @@ export function generateChartForTrack(
   const laneCount = config.laneCount;
   const halfHand = laneCount / 2; // 2 for 4K, 3 for 6K
   const allLanes: LaneIndex[] = Array.from({ length: laneCount }, (_, i) => i as LaneIndex);
+
+  const hasOverdrive = config.modifiers.includes('overdrive');
+  const hasDeathNotes = config.modifiers.includes('deathNotes');
 
   const secPerBeat = 60 / track.bpm;
   const stepsPerBeat = config.stepSubdivision;
@@ -44,7 +39,7 @@ export function generateChartForTrack(
   let nextId = startingNoteId;
 
   const laneFreeAtTime = new Array<number>(laneCount).fill(-10);
-  const minJackGapSec = MIN_SAME_LANE_SEC[config.id];
+  const minJackGapSec = config.minJackGapSec;
   let lastLane: LaneIndex = 1;
 
   for (let m = 0; m < measureCount; m++) {
@@ -62,7 +57,7 @@ export function generateChartForTrack(
       const stepTime = loopOffsetSec + track.beatOffsetSec + globalStep * secPerStep;
       const localTrackTime = (stepTime - loopOffsetSec) % track.durationSec;
 
-      // Respect quiet fade-in / fade-out boundaries in Stage Battle mode, and loop seam in Endless mode
+      // Respect quiet fade-in / fade-out boundaries in Stage mode, and loop seam in Endless mode
       if (loopOffsetSec === 0) {
         if (stepTime < track.firstNoteSec || stepTime > track.lastNoteSec) {
           continue;
@@ -86,41 +81,38 @@ export function generateChartForTrack(
       } else if (isQuarter) {
         spawnProb = Math.min(0.94, config.baseDensity * 1.18 * energyFactor * bpmTempoScale);
       } else if (isEighth) {
-        const easyDamp = config.id === 'easy' ? 0.52 : 1.0;
+        const chillDamp = config.baseScrollSpeed < 440 && !hasOverdrive ? 0.62 : 1.0;
         spawnProb = Math.min(
           0.95,
-          config.baseDensity * 0.88 * energyFactor * bpmTempoScale * easyDamp
+          config.baseDensity * 0.88 * energyFactor * bpmTempoScale * chillDamp
         );
       } else {
-        // 16th subdivisions: cranked up on Psychopath & Impossible for true 6K bullet streams!
-        const isExtreme6K = config.id === 'impossible' || config.id === 'psychopath';
-        const dropBoost = isExtreme6K
+        const dropBoost = hasOverdrive
           ? rawEnergy >= 0.35
-            ? 1.24
-            : 0.82
+            ? 1.2
+            : 0.8
           : rawEnergy >= 0.4
-          ? 1.1
-          : 0.45;
-        const burstFactor =
-          config.id === 'impossible'
-            ? 0.94
-            : config.id === 'psychopath'
-            ? 0.82
-            : 0.68;
+          ? 1.05
+          : 0.42;
+        const burstFactor = hasOverdrive ? 0.9 : 0.68;
         spawnProb =
           (useBurstMotif ? config.baseDensity * burstFactor : config.baseDensity * 0.16) *
           dropBoost *
           bpmTempoScale;
       }
 
-      // Brief breath at the end of every 8-bar phrase (slightly shorter on Impossible!)
+      // Brief breath at the end of every 8-bar phrase
       if (
-        config.id !== 'impossible' &&
+        !hasOverdrive &&
         measureIdx % 8 === 7 &&
         s >= stepsPerMeasure - Math.max(1, stepsPerBeat - 1)
       ) {
         spawnProb *= 0.28;
       }
+
+      let spawnedNormalOnStep = false;
+      let spawnedChordOnStep = false;
+      let primaryNormalLane: LaneIndex | null = null;
 
       if (Math.random() < spawnProb) {
         const availableLanes = allLanes.filter((l) => stepTime >= laneFreeAtTime[l]);
@@ -156,14 +148,14 @@ export function generateChartForTrack(
           }
 
           const durationSec = durationSteps > 0 ? durationSteps * secPerStep : 0;
-          const minGap =
-            config.id === 'impossible'
-              ? Math.max(minJackGapSec, secPerStep * 1.15)
-              : Math.max(minJackGapSec, secPerStep * 1.55);
+          const minGap = hasOverdrive
+            ? Math.max(minJackGapSec, secPerStep * 1.18)
+            : Math.max(minJackGapSec, secPerStep * 1.5);
 
           playerNotes.push({
             id: nextId++,
             lane: chosenLane,
+            kind: 'normal',
             time: stepTime,
             duration: durationSec,
             midiPitch: 60 + chosenLane * 2,
@@ -177,13 +169,15 @@ export function generateChartForTrack(
 
           laneFreeAtTime[chosenLane] = stepTime + durationSec + minGap;
           lastLane = chosenLane;
+          spawnedNormalOnStep = true;
+          primaryNormalLane = chosenLane;
 
           // Multi-Note Chord Jumps (Double Jumps + 6K Triple Bracket Chords!)
           const allowChordHere =
             durationSteps === 0 &&
             (isDownbeat ||
               (isQuarter && rawEnergy > 0.34) ||
-              (config.id === 'impossible' && isEighth && rawEnergy > 0.38));
+              (hasOverdrive && isEighth && rawEnergy > 0.38));
 
           if (allowChordHere && Math.random() < config.chordChance * energyFactor) {
             const chordCandidates = availableLanes.filter((l) => l !== chosenLane);
@@ -197,6 +191,7 @@ export function generateChartForTrack(
               playerNotes.push({
                 id: nextId++,
                 lane: secondLane,
+                kind: 'normal',
                 time: stepTime,
                 duration: 0,
                 midiPitch: 67 + secondLane * 2,
@@ -209,12 +204,13 @@ export function generateChartForTrack(
               });
 
               laneFreeAtTime[secondLane] = stepTime + minGap;
+              spawnedChordOnStep = true;
 
-              // Optional 3-Note Bracket Chord in 6-Key modes (Psychopath & Impossible!)
+              // Optional 3-Note Bracket Chord in 6-Key mode
               if (
                 laneCount === 6 &&
-                config.tripleChordChance &&
-                (isDownbeat || (config.id === 'impossible' && isQuarter)) &&
+                config.tripleChordChance > 0 &&
+                (isDownbeat || (hasOverdrive && isQuarter)) &&
                 Math.random() < config.tripleChordChance * energyFactor
               ) {
                 const thirdPool = chordCandidates.filter((l) => l !== secondLane);
@@ -223,6 +219,7 @@ export function generateChartForTrack(
                   playerNotes.push({
                     id: nextId++,
                     lane: thirdLane,
+                    kind: 'normal',
                     time: stepTime,
                     duration: 0,
                     midiPitch: 72 + thirdLane,
@@ -237,6 +234,40 @@ export function generateChartForTrack(
                 }
               }
             }
+          }
+        }
+      }
+
+      // Red & Black Death Notes (with generous same-lane safety buffer so normal hits never collide!)
+      if (hasDeathNotes && (isQuarter || isEighth)) {
+        const deathChance =
+          spawnedNormalOnStep && !spawnedChordOnStep
+            ? 0.17
+            : !spawnedNormalOnStep
+            ? 0.16
+            : 0;
+
+        if (deathChance > 0 && Math.random() < deathChance) {
+          const safeDeathLanes = allLanes.filter(
+            (l) => l !== primaryNormalLane && stepTime >= laneFreeAtTime[l] + 0.16
+          );
+          if (safeDeathLanes.length > 0) {
+            const deathLane = safeDeathLanes[Math.floor(Math.random() * safeDeathLanes.length)];
+            playerNotes.push({
+              id: nextId++,
+              lane: deathLane,
+              kind: 'death',
+              time: stepTime,
+              duration: 0,
+              midiPitch: 36,
+              hit: false,
+              missed: false,
+              holding: false,
+              holdCompleted: false,
+              holdReleasedEarly: false,
+              lastHoldTickTime: stepTime,
+            });
+            laneFreeAtTime[deathLane] = stepTime + 0.34;
           }
         }
       }

@@ -95,9 +95,15 @@ export const CREO_TRACKS: readonly CreoTrack[] = [
   },
 ] as const;
 
-export function pickRandomCreoTrack(): CreoTrack {
-  const index = Math.floor(Math.random() * CREO_TRACKS.length);
-  return CREO_TRACKS[index];
+export function pickRandomCreoTrack(excludeId?: CreoTrack['id']): CreoTrack {
+  const pool = excludeId ? CREO_TRACKS.filter((t) => t.id !== excludeId) : CREO_TRACKS;
+  const source = pool.length > 0 ? pool : CREO_TRACKS;
+  const index = Math.floor(Math.random() * source.length);
+  return source[index];
+}
+
+export function getCreoTrackById(id: string): CreoTrack | undefined {
+  return CREO_TRACKS.find((t) => t.id === id);
 }
 
 export function getTrackEnergyAt(track: CreoTrack, timeSec: number): number {

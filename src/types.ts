@@ -1,11 +1,3 @@
-export type DifficultyId =
-  | 'easy'
-  | 'normal'
-  | 'hard'
-  | 'insane'
-  | 'psychopath'
-  | 'impossible';
-
 export type LaneCount = 4 | 6;
 
 export type LaneIndex = 0 | 1 | 2 | 3 | 4 | 5;
@@ -16,25 +8,44 @@ export type ScreenState = 'menu' | 'countdown' | 'playing' | 'paused' | 'results
 
 export type Judgment = 'SICK' | 'GOOD' | 'BAD' | 'SHIT' | 'MISS' | 'SPAM';
 
-export interface DifficultyConfig {
-  id: DifficultyId;
-  name: string;
-  subtitle: string;
+export type NoteKind = 'normal' | 'death';
+
+export type SongChoiceId = 'random' | 'sphere' | 'lost' | 'dimension' | 'epilogue';
+
+export type ModifierId =
+  | 'speedRamp'
+  | 'deathNotes'
+  | 'randomSpeed'
+  | 'ghostFade'
+  | 'waveNotes'
+  | 'healthDrain'
+  | 'overdrive'
+  | 'suddenDeath';
+
+export type GameOverReason = 'hp' | 'deathNote' | 'suddenDeath';
+
+export interface PlaySetupConfig {
   laneCount: LaneCount;
-  bpm: number;
-  scrollSpeed: number; // pixels per second downward
-  measures: number; // 4/4 measures in Stage mode
-  accentColor: string;
-  badgeText: string;
-  description: string;
+  mode: GameMode;
+  songChoice: SongChoiceId;
+  scrollSpeed: number; // pixels per second (360..1150)
+  modifiers: ModifierId[];
+}
+
+export interface RunConfig {
+  laneCount: LaneCount;
+  baseScrollSpeed: number; // pixels per second
+  modifiers: readonly ModifierId[];
+  scoreMultiplier: number;
+  summaryLabel: string; // e.g. "4K • 600 px/s"
   // Pattern generation tuning
-  stepSubdivision: 2 | 4; // per beat: 2 = 8th notes, 4 = 16th notes
-  baseDensity: number; // probability of note on active subdivision
-  chordChance: number; // probability of simultaneous 2-bar jump
-  tripleChordChance?: number; // probability of simultaneous 3-bar chord in 6K modes
-  holdChance: number; // probability of sustain bar tail
-  burstChance: number; // probability of short 16th stream/stair phrase
-  minSameLaneSteps: number; // prevents unfair inhumane single-finger jack spam
+  stepSubdivision: 2 | 4;
+  baseDensity: number;
+  chordChance: number;
+  tripleChordChance: number;
+  holdChance: number;
+  burstChance: number;
+  minJackGapSec: number;
   // Health tuning (0..100, starts at 50 like FNF tug-of-war!)
   missHpPenalty: number;
   whiffHpPenalty: number;
@@ -42,9 +53,19 @@ export interface DifficultyConfig {
   goodHpGain: number;
 }
 
+export interface SpeedChangeIndicator {
+  phase: 'warning' | 'active';
+  targetMultiplier: number;
+  isFaster: boolean;
+  countdownSec: number; // >0 during warning
+  warningProgress: number; // 0..1 during warning
+  flashAlpha: number; // 1..0 right after shift activates
+}
+
 export interface NoteBar {
   id: number;
   lane: LaneIndex;
+  kind: NoteKind;
   time: number; // target catch timestamp in seconds
   duration: number; // 0 for tap bar, >0 for hold sustain bar
   midiPitch: number; // musical pitch triggered on hit/playback
@@ -93,6 +114,7 @@ export interface RunStats {
   combo: number;
   maxCombo: number;
   hp: number; // 0..100 (50 = balanced center, 100 = player dominating, 0 = KO)
+  notesHit: number;
   counts: {
     SICK: number;
     GOOD: number;

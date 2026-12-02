@@ -9,15 +9,18 @@ import {
   ScrollDirection,
   ThemeMode,
 } from './settings';
+import { MODIFIERS } from './playSetup';
 import {
-  DifficultyConfig,
   FloatingPopup,
   GameMode,
   HitParticle,
   LaneCount,
   LaneIndex,
+  ModifierId,
   NoteBar,
+  RunConfig,
   RunStats,
+  SpeedChangeIndicator,
 } from './types';
 
 export interface LaneVisualState {
@@ -34,7 +37,10 @@ export interface RenderFrameState {
   beatOffsetSec: number;
   totalDurationSec: number;
   mode: GameMode;
-  difficulty: DifficultyConfig;
+  runConfig: RunConfig;
+  effectiveScrollSpeed: number;
+  activeSpeedMult: number;
+  speedIndicator: SpeedChangeIndicator | null;
   settings: GameSettings;
   trackTitle: string;
   trackArtist: string;
@@ -64,6 +70,27 @@ const BERRY_JAM_PALETTE: JellyPalette = {
   main: '#FF2E5B',
   bottom: '#C90E39',
   lip: '#7D0622',
+};
+
+const DEATH_NOTE_PALETTE: JellyPalette = {
+  top: '#3B0812',
+  main: '#140407',
+  bottom: '#060103',
+  lip: '#9E001A',
+};
+
+const SPEED_UP_PALETTE: JellyPalette = {
+  top: '#FFE24D',
+  main: '#FF8A00',
+  bottom: '#D94300',
+  lip: '#802200',
+};
+
+const SPEED_DOWN_PALETTE: JellyPalette = {
+  top: '#7DF9FF',
+  main: '#00C8FF',
+  bottom: '#007CD1',
+  lip: '#004580',
 };
 
 const DARK_IDLE_PALETTE: JellyPalette = {
@@ -314,10 +341,10 @@ export class GameRenderer {
   }
 
   public renderGameplay(state: RenderFrameState): void {
-    const { width, height, songTime, difficulty, settings, kickPulse } = state;
+    const { width, height, songTime, runConfig, effectiveScrollSpeed, settings, kickPulse } = state;
     if (width <= 0 || height <= 0) return;
     const ctx = this.ctx;
-    const laneCount = difficulty.laneCount;
+    const laneCount = runConfig.laneCount;
     const scrollDir = settings.scrollDirection;
     const laneColors = this.getLaneColors(settings, laneCount);
     const { laneWidth, highwayWidth, highwayX, receptorY } = this.getHighwayGeometry(
@@ -348,7 +375,7 @@ export class GameRenderer {
         laneColors
       );
 
-      // 2. Rounded 3D Highway Track
+      // 2. Rounded 3D Highway Track (with Ghost Fade zone & Speed Shift rail indicators!)
       this.drawHighwayTrack(
         highwayX,
         highwayWidth,
@@ -358,14 +385,16 @@ export class GameRenderer {
         receptorY,
         songTime,
         state.currentBpm,
-        difficulty.scrollSpeed,
+        effectiveScrollSpeed,
         scrollDir,
         state.lanes,
         settings.themeMode,
-        laneColors
+        laneColors,
+        runConfig.modifiers,
+        state.speedIndicator
       );
 
-      // 3. Glossy 3D Custom Falling / Rising Notes & Sustain Ribbons
+      // 3. Glossy 3D Custom Falling / Rising Notes, Sustain Ribbons & Red/Black Death Notes
       this.drawFallingNoteBars(
         state.notes,
         highwayX,
@@ -374,10 +403,11 @@ export class GameRenderer {
         height,
         receptorY,
         songTime,
-        difficulty.scrollSpeed,
+        effectiveScrollSpeed,
         scrollDir,
         settings.noteShape,
-        laneColors
+        laneColors,
+        runConfig.modifiers
       );
 
       // 4. Glossy 3D Catcher Receptors + Squircle Keycap Buttons (DFJK or SDFJKL)
@@ -400,13 +430,99 @@ export class GameRenderer {
       ctx.restore();
     }
 
-    // 7. Glossy Capsule HUD, Anti-Spam Meter & FNF Tug-of-War Health Bar
+    // 7. Glossy Capsule HUD, Speed Indicator, Anti-Spam Meter & FNF Tug-of-War Health Bar
     this.drawHud(state, highwayX, highwayWidth, laneColors);
 
     // 8. Countdown Banner
     if (state.countdownText) {
       this.drawCountdownBanner(width, height, state.countdownText, kickPulse);
     }
+  }
+
+  private drawDeathNoteUnit(
+    cx: number,
+    cy: number,
+    laneWidth: number,
+    laneIdx: LaneIndex,
+    laneCount: LaneCount,
+    shape: NoteShape,
+    songTime: number
+  ): void {
+    const ctx = this.ctx;
+    const pulse = 0.5 + 0.5 * Math.sin(songTime * 15);
+    const glowRadius = Math.max(18, laneWidth * 0.44);
+
+    ctx.save();
+
+    // Pulsing crimson hazard aura behind the black note
+    const aura = ctx.createRadialGradient(cx, cy, 4, cx, cy, glowRadius);
+    aura.addColorStop(0, `rgba(255, 20, 56, ${0.42 + pulse * 0.2})`);
+    aura.addColorStop(1, 'rgba(255, 20, 56, 0)');
+    ctx.fillStyle = aura;
+    ctx.beginPath();
+    ctx.arc(cx, cy, glowRadius, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Pitch-black glossy 3D note body with blood-red 3D lip
+    this.drawNoteUnit(
+      cx,
+      cy,
+      laneWidth,
+      laneIdx,
+      laneCount,
+      shape,
+      DEATH_NOTE_PALETTE,
+      5,
+      false
+    );
+
+    // High-contrast glowing crimson hazard rim matching note shape
+    const rimColor = pulse > 0.5 ? '#FF2A4E' : '#FF0F35';
+    ctx.strokeStyle = rimColor;
+    ctx.lineWidth = 2.8;
+    if (shape === 'circle') {
+      const r = Math.min(24, Math.max(11, laneWidth * 0.31));
+      ctx.beginPath();
+      ctx.arc(cx, cy, Math.max(3, r - 2), 0, Math.PI * 2);
+      ctx.stroke();
+    } else if (shape === 'diamond') {
+      const rx = Math.min(28, Math.max(12, laneWidth * 0.35));
+      const ry = Math.min(23, Math.max(10, laneWidth * 0.29));
+      this.diamondPath(cx, cy, Math.max(4, rx - 2.5), Math.max(4, ry - 2.2));
+      ctx.stroke();
+    } else if (shape === 'arrow') {
+      const r = Math.min(24, Math.max(12, laneWidth * 0.31));
+      this.arrowPolygonPath(cx, cy, r * 0.78, getArrowAngle(laneIdx, laneCount));
+      ctx.stroke();
+    } else {
+      const barW = Math.max(18, laneWidth - 14);
+      const barH = 24;
+      this.roundRectPath(cx - barW / 2 + 2, cy - barH / 2 + 2, barW - 4, barH - 4, 9);
+      ctx.stroke();
+    }
+
+    // Crisp Crimson & White Hazard Cross ('X') Emblem in Center
+    const arm = Math.min(7.5, Math.max(4.5, laneWidth * 0.095));
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = '#FF173A';
+    ctx.lineWidth = 4.6;
+    ctx.beginPath();
+    ctx.moveTo(cx - arm, cy - arm * 0.82);
+    ctx.lineTo(cx + arm, cy + arm * 0.82);
+    ctx.moveTo(cx + arm, cy - arm * 0.82);
+    ctx.lineTo(cx - arm, cy + arm * 0.82);
+    ctx.stroke();
+
+    ctx.strokeStyle = '#FFD6DE';
+    ctx.lineWidth = 1.9;
+    ctx.beginPath();
+    ctx.moveTo(cx - arm * 0.8, cy - arm * 0.65);
+    ctx.lineTo(cx + arm * 0.8, cy + arm * 0.65);
+    ctx.moveTo(cx + arm * 0.8, cy - arm * 0.65);
+    ctx.lineTo(cx - arm * 0.8, cy + arm * 0.65);
+    ctx.stroke();
+
+    ctx.restore();
   }
 
   private drawNoteUnit(
@@ -1173,7 +1289,9 @@ export class GameRenderer {
     scrollDirection: ScrollDirection,
     lanes: LaneVisualState[],
     theme: ThemeMode,
-    laneColors: readonly LaneColorSpec[]
+    laneColors: readonly LaneColorSpec[],
+    modifiers: readonly ModifierId[] = [],
+    speedIndicator: SpeedChangeIndicator | null = null
   ): void {
     const ctx = this.ctx;
     const isLight = theme === 'light';
@@ -1269,14 +1387,99 @@ export class GameRenderer {
       ctx.stroke();
     }
 
-    ctx.strokeStyle = isLight ? '#AEBED9' : '#384152';
-    ctx.lineWidth = 4;
+    // Ghost Fade Veil Line Indicator
+    if (modifiers.includes('ghostFade')) {
+      const veilY = isUp ? receptorY + 205 : receptorY - 205;
+      if (veilY > trackTopY + 20 && veilY < trackBottomY - 20) {
+        ctx.save();
+        ctx.setLineDash([8, 6]);
+        ctx.strokeStyle = isLight ? 'rgba(130, 60, 235, 0.45)' : 'rgba(199, 125, 255, 0.42)';
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(highwayX + 6, veilY);
+        ctx.lineTo(highwayX + highwayWidth - 6, veilY);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    // Highway outer border (pulses Gold or Ice-Cyan during Speed Shift warnings/activations!)
+    let borderStroke = isLight ? '#AEBED9' : '#384152';
+    let borderWidth = 4;
+    if (speedIndicator) {
+      const pulse =
+        speedIndicator.phase === 'warning'
+          ? 0.55 + 0.45 * Math.abs(Math.sin(songTime * 11))
+          : speedIndicator.flashAlpha;
+      if (pulse > 0.05) {
+        const indHex = speedIndicator.isFaster ? '#FFA200' : '#00D4FF';
+        borderStroke = this.lerpHex(borderStroke, indHex, Math.min(1, pulse));
+        borderWidth = 4 + pulse * 2.5;
+      }
+    }
+
+    ctx.strokeStyle = borderStroke;
+    ctx.lineWidth = borderWidth;
     ctx.strokeRect(
       highwayX - 2,
       isUp ? trackTopY : -4,
       highwayWidth + 4,
       isUp ? trackH : trackH + 4
     );
+
+    // Animated Directional Rail Chevrons during Random Speed Change Warning!
+    if (speedIndicator && speedIndicator.phase === 'warning') {
+      this.drawSpeedWarningRailChevrons(
+        highwayX,
+        highwayWidth,
+        trackTopY + 24,
+        trackBottomY - 24,
+        songTime,
+        isUp,
+        speedIndicator.isFaster
+      );
+    }
+  }
+
+  private drawSpeedWarningRailChevrons(
+    highwayX: number,
+    highwayWidth: number,
+    topY: number,
+    bottomY: number,
+    songTime: number,
+    isUp: boolean,
+    isFaster: boolean
+  ): void {
+    const ctx = this.ctx;
+    const span = Math.max(80, bottomY - topY);
+    const spacing = 54;
+    const count = Math.floor(span / spacing);
+    const col = isFaster ? '#FFB700' : '#26E6FF';
+    // Fast arrows race in scroll direction; slow brake arrows point against scroll direction
+    const pointDown = isFaster ? !isUp : isUp;
+    const scrollPhase = ((songTime * (isFaster ? 210 : 110)) % spacing + spacing) % spacing;
+
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 3.5;
+
+    for (let i = 0; i < count; i++) {
+      const rawY = pointDown ? topY + i * spacing + scrollPhase : bottomY - i * spacing - scrollPhase;
+      if (rawY < topY || rawY > bottomY) continue;
+      const edgeFade = Math.min(1, Math.min(rawY - topY, bottomY - rawY) / 45);
+      ctx.strokeStyle = this.hexWithAlpha(col, (0.45 + 0.4 * Math.abs(Math.sin(songTime * 10 + i))) * edgeFade);
+
+      const dir = pointDown ? 1 : -1;
+      for (const sideX of [highwayX - 15, highwayX + highwayWidth + 15]) {
+        ctx.beginPath();
+        ctx.moveTo(sideX - 6, rawY - 5 * dir);
+        ctx.lineTo(sideX, rawY + 4 * dir);
+        ctx.lineTo(sideX + 6, rawY - 5 * dir);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
   }
 
   private drawFallingNoteBars(
@@ -1290,10 +1493,13 @@ export class GameRenderer {
     scrollSpeed: number,
     scrollDirection: ScrollDirection,
     noteShape: NoteShape,
-    laneColors: readonly LaneColorSpec[]
+    laneColors: readonly LaneColorSpec[],
+    modifiers: readonly ModifierId[] = []
   ): void {
     const ctx = this.ctx;
     const isUp = scrollDirection === 'up';
+    const hasGhost = modifiers.includes('ghostFade');
+    const hasWave = modifiers.includes('waveNotes');
     const barW = laneWidth - 14;
     const trackTopY = isUp ? 58 : -25;
     const trackBottomY = height - 62;
@@ -1303,6 +1509,8 @@ export class GameRenderer {
     for (const note of notes) {
       if (note.time - songTime > maxFutureSec) break;
       if (note.hit && (note.duration === 0 || note.holdCompleted)) continue;
+      // Once a Death Note is safely dodged past the catch line, fade it out quickly
+      if (note.kind === 'death' && note.missed) continue;
 
       const headY = isUp
         ? receptorY + (note.time - songTime) * scrollSpeed
@@ -1317,10 +1525,32 @@ export class GameRenderer {
       if (lowestY < trackTopY - 25 || highestY > trackBottomY) continue;
 
       const pal = laneColors[note.lane] ?? laneColors[0];
-      const cx = highwayX + note.lane * laneWidth + laneWidth / 2;
+      const baseCx = highwayX + note.lane * laneWidth + laneWidth / 2;
+
+      // Wave Notes horizontal sine-slalom (tapers smoothly to 0 right at receptor!)
+      let swayX = 0;
+      if (hasWave) {
+        const tRem = Math.max(0, note.time - songTime);
+        const taper = Math.min(1, tRem / 0.13);
+        swayX =
+          Math.sin(songTime * 4.4 + tRem * 6.2 + note.lane * 0.9) *
+          (laneWidth * 0.3) *
+          taper;
+      }
+      const cx = baseCx + swayX;
+
+      // Ghost Fade calculation near the receptor line
+      let ghostAlpha = 1;
+      if (hasGhost && !note.missed) {
+        const distToReceptor = isUp ? headY - receptorY : receptorY - headY;
+        if (distToReceptor < 215) {
+          const rawFade = Math.max(0, Math.min(1, (distToReceptor - 74) / 141));
+          ghostAlpha = note.kind === 'death' ? Math.max(0.28, rawFade) : rawFade;
+        }
+      }
 
       // 1. Glossy vertical Hold Sustain Trail
-      if (note.duration > 0) {
+      if (note.duration > 0 && note.kind === 'normal') {
         const ribbonTopY = isUp
           ? note.holding
             ? receptorY
@@ -1334,21 +1564,29 @@ export class GameRenderer {
         const trailH = ribbonBottomY - ribbonTopY;
         if (trailH >= 4) {
           const ribbonW = Math.max(18, Math.floor(barW * 0.42));
-          const rx = cx - ribbonW / 2;
+          const holdCx = note.holding ? baseCx : cx;
+          const rx = holdCx - ribbonW / 2;
           ctx.save();
-          ctx.globalAlpha = note.missed || note.holdReleasedEarly ? 0.32 : 0.92;
+          const baseRibbonAlpha = note.missed || note.holdReleasedEarly ? 0.32 : 0.92;
+          ctx.globalAlpha = note.holding ? baseRibbonAlpha : baseRibbonAlpha * Math.max(0.12, ghostAlpha);
           this.drawJellyPill(rx, ribbonTopY, ribbonW, trailH, 10, pal, 3, false);
           ctx.restore();
         }
       }
 
-      // 2. Glossy 3D Note in User's Chosen Shape & Palette!
-      if (!note.hit && headY >= trackTopY && headY <= trackBottomY) {
+      // 2. Glossy 3D Note (Normal Candy Note OR Red & Black Death Note!)
+      if (!note.hit && headY >= trackTopY && headY <= trackBottomY && ghostAlpha > 0.01) {
         ctx.save();
         if (note.missed) {
           ctx.globalAlpha = 0.38;
+        } else {
+          ctx.globalAlpha = ghostAlpha;
         }
-        this.drawNoteUnit(cx, headY, laneWidth, note.lane, laneCount, noteShape, pal, 5, true);
+        if (note.kind === 'death') {
+          this.drawDeathNoteUnit(cx, headY, laneWidth, note.lane, laneCount, noteShape, songTime);
+        } else {
+          this.drawNoteUnit(cx, headY, laneWidth, note.lane, laneCount, noteShape, pal, 5, true);
+        }
         ctx.restore();
       }
     }
@@ -1482,12 +1720,25 @@ export class GameRenderer {
     highwayWidth: number,
     laneColors: readonly LaneColorSpec[]
   ): void {
-    const { width, height, stats, difficulty, mode, songTime, totalDurationSec, settings } = state;
+    const {
+      width,
+      height,
+      stats,
+      runConfig,
+      effectiveScrollSpeed,
+      activeSpeedMult,
+      speedIndicator,
+      mode,
+      songTime,
+      totalDurationSec,
+      settings,
+    } = state;
     const idlePal = this.getIdlePalette(settings.themeMode);
     const isLight = settings.themeMode === 'light';
+    const ctx = this.ctx;
 
     // 1. Top Glossy Progress Pill
-    const playerHudPal = difficulty.laneCount === 6 ? laneColors[1] ?? laneColors[0] : laneColors[0];
+    const playerHudPal = runConfig.laneCount === 6 ? laneColors[1] ?? laneColors[0] : laneColors[0];
     const topBarW = Math.max(80, Math.min(440, width - 220));
     const topBarX = (width - topBarW) / 2;
     this.drawJellyPill(topBarX, 12, topBarW, 20, 10, idlePal, 4, false);
@@ -1500,21 +1751,22 @@ export class GameRenderer {
     const fillW = Math.max(22, (topBarW - 6) * pct);
     this.drawJellyPill(topBarX + 3, 14, fillW, 16, 8, playerHudPal, 0, true);
 
-    const timeLabel =
+    const modIcons =
+      runConfig.modifiers.length > 0
+        ? ` • ${runConfig.modifiers.map((m) => MODIFIERS[m].icon).join('')}`
+        : '';
+    const modeTag = mode === 'endless' ? `${runConfig.laneCount}K Endless` : `${runConfig.laneCount}K Stage`;
+    const timePart =
       mode === 'endless'
-        ? `♪ ${state.trackArtist} — ${state.trackTitle} • ${difficulty.name} Endless • ${this.formatTime(
-            clampedSongTime
-          )}`
-        : `♪ ${state.trackArtist} — ${state.trackTitle} • ${difficulty.name} • ${this.formatTime(
-            Math.max(0, totalDurationSec - clampedSongTime)
-          )}`;
+        ? this.formatTime(clampedSongTime)
+        : this.formatTime(Math.max(0, totalDurationSec - clampedSongTime));
+    const timeLabel = `♪ ${state.trackArtist} — ${state.trackTitle} • ${modeTag}${modIcons} • ${timePart}`;
     this.drawOutlinedText(timeLabel, width / 2, 46, 13.5, '#FFFFFF', '#18202E', 4.5);
 
     // Opening "Now Playing — Music by Creo" banner during countdown & intro!
     const isUp = settings.scrollDirection === 'up';
-    if (songTime < 3.5) {
-      const fadeAlpha = songTime < 2.5 ? 1 : Math.max(0, 1 - (songTime - 2.5));
-      const ctx = this.ctx;
+    if (songTime < 3.4) {
+      const fadeAlpha = songTime < 2.4 ? 1 : Math.max(0, 1 - (songTime - 2.4));
       ctx.save();
       ctx.globalAlpha = fadeAlpha;
       const badgeW = 290;
@@ -1531,12 +1783,15 @@ export class GameRenderer {
         3.8
       );
       ctx.restore();
+    } else if (speedIndicator) {
+      // Prominent Random Speed Change Warning & Shift Indicator!
+      this.drawSpeedChangeIndicator(width, height, isUp, songTime, speedIndicator);
     }
 
     // 2. Chunky Bubble Combo Counter (placed opposite the active receptor zone so it never overlaps popups!)
     if (stats.combo >= 3) {
       const comboX = highwayX + highwayWidth / 2;
-      const comboBaseY = isUp ? height - 156 : 118;
+      const comboBaseY = isUp ? height - 156 : 124;
       this.drawOutlinedText(
         `${stats.combo}x`,
         comboX,
@@ -1566,7 +1821,6 @@ export class GameRenderer {
     );
 
     const trackInW = meterW - 22;
-    const ctx = this.ctx;
     ctx.fillStyle = isLight ? '#C7D5EA' : '#161A22';
     this.roundRectPath(meterX + 11, meterY + 27, trackInW, 12, 6);
     ctx.fill();
@@ -1582,6 +1836,36 @@ export class GameRenderer {
       this.drawJellyPill(meterX + 11, meterY + 27, Math.max(12, heatW), 12, 6, heatPal, 0, false);
     }
 
+    // 3b. Live Scroll Speed Gauge Capsule (shown when Speed Ramp or Random Speeds is active!)
+    const showSpeedGauge =
+      runConfig.modifiers.includes('speedRamp') ||
+      runConfig.modifiers.includes('randomSpeed') ||
+      Math.abs(activeSpeedMult - 1) > 0.015;
+    if (showSpeedGauge) {
+      const gaugeY = meterY + 58;
+      const gaugePal =
+        activeSpeedMult > 1.18
+          ? SPEED_UP_PALETTE
+          : activeSpeedMult < 0.88
+          ? SPEED_DOWN_PALETTE
+          : idlePal;
+      this.drawJellyPill(meterX, gaugeY, meterW, 34, 13, gaugePal, 4, false);
+      const speedIcon = runConfig.modifiers.includes('speedRamp')
+        ? '🚀'
+        : activeSpeedMult >= 1
+        ? '⏩'
+        : '⏪';
+      this.drawOutlinedText(
+        `${speedIcon} ${activeSpeedMult.toFixed(2)}x • ${Math.round(effectiveScrollSpeed)} px/s`,
+        meterX + meterW / 2,
+        gaugeY + 17,
+        12,
+        '#FFFFFF',
+        '#151920',
+        3.8
+      );
+    }
+
     // 4. Bottom FNF Tug-of-War Glossy Health Capsule
     const hbWidth = Math.max(120, Math.min(560, width - 44));
     const hbHeight = 22;
@@ -1594,24 +1878,83 @@ export class GameRenderer {
     const splitX = hbX + hbWidth * (1 - playerRatio);
     const playerW = hbX + hbWidth - splitX;
     if (playerW > 12) {
-      this.drawJellyPill(
-        splitX,
-        hbY,
-        playerW,
-        hbHeight,
-        11,
-        stats.hp > 25 ? playerHudPal : laneColors[2],
-        0,
-        true
-      );
+      const hpFillPal = runConfig.modifiers.includes('suddenDeath')
+        ? SPEED_UP_PALETTE
+        : stats.hp > 25
+        ? playerHudPal
+        : laneColors[2];
+      this.drawJellyPill(splitX, hbY, playerW, hbHeight, 11, hpFillPal, 0, true);
     }
 
     this.drawJellyPill(splitX - 8, hbY - 4, 16, 28, 8, idlePal, 3, true);
 
+    const multText =
+      runConfig.scoreMultiplier > 1
+        ? `   •   Bonus: ${runConfig.scoreMultiplier.toFixed(2)}x`
+        : '';
     const summary = `Score: ${stats.score.toLocaleString()}   •   Misses: ${
       stats.counts.MISS + stats.counts.SPAM
-    }   •   Accuracy: ${state.accuracy.toFixed(1)}% (${state.grade})`;
-    this.drawOutlinedText(summary, width / 2, hbY - 13, 14, '#FFFFFF', '#18202E', 4.8);
+    }   •   Accuracy: ${state.accuracy.toFixed(1)}% (${state.grade})${multText}`;
+    this.drawOutlinedText(summary, width / 2, hbY - 13, 13.5, '#FFFFFF', '#18202E', 4.8);
+  }
+
+  private drawSpeedChangeIndicator(
+    width: number,
+    height: number,
+    isUp: boolean,
+    songTime: number,
+    ind: SpeedChangeIndicator
+  ): void {
+    const ctx = this.ctx;
+    const pal = ind.isFaster ? SPEED_UP_PALETTE : SPEED_DOWN_PALETTE;
+    const cardW = 286;
+    const cardH = ind.phase === 'warning' ? 44 : 36;
+    const cardX = (width - cardW) / 2;
+    const cardY = isUp ? height - 104 : 62;
+
+    ctx.save();
+    if (ind.phase === 'active') {
+      ctx.globalAlpha = Math.max(0, Math.min(1, ind.flashAlpha));
+    } else {
+      const throb = 1 + 0.03 * Math.sin(songTime * 16);
+      ctx.translate(width / 2, cardY + cardH / 2);
+      ctx.scale(throb, throb);
+      ctx.translate(-width / 2, -(cardY + cardH / 2));
+    }
+
+    this.drawJellyPill(cardX, cardY, cardW, cardH, 14, pal, 4, true);
+
+    if (ind.phase === 'warning') {
+      const arrow = ind.isFaster ? '⏩ SPEED UP!' : '⏪ SLOW DOWN!';
+      const label = `${arrow} → ${ind.targetMultiplier.toFixed(2)}x  (${ind.countdownSec.toFixed(1)}s)`;
+      this.drawOutlinedText(label, width / 2, cardY + 15, 13, '#FFFFFF', pal.lip, 4);
+
+      // Countdown bar inside the warning banner
+      const barW = cardW - 28;
+      const barX = cardX + 14;
+      const barY = cardY + 29;
+      ctx.fillStyle = 'rgba(15, 20, 30, 0.45)';
+      this.roundRectPath(barX, barY, barW, 8, 4);
+      ctx.fill();
+
+      const remW = Math.max(6, barW * Math.max(0, Math.min(1, 1 - ind.warningProgress)));
+      ctx.fillStyle = '#FFFFFF';
+      this.roundRectPath(barX, barY, remW, 8, 4);
+      ctx.fill();
+    } else {
+      const arrow = ind.isFaster ? '⚡ FASTER!' : '❄ SLOWER!';
+      this.drawOutlinedText(
+        `${arrow} NOW ${ind.targetMultiplier.toFixed(2)}x SPEED`,
+        width / 2,
+        cardY + 18,
+        13.5,
+        '#FFFFFF',
+        pal.lip,
+        4.2
+      );
+    }
+
+    ctx.restore();
   }
 
   private drawCountdownBanner(

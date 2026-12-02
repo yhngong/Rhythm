@@ -648,4 +648,109 @@ export class FunkAudioEngine {
     osc.start(now);
     osc.stop(now + 0.09);
   }
+
+  public playDeathNoteSound(): void {
+    const ctx = this.ensureContext();
+    if (!this.sfxGain || (ctx.state as string) !== 'running') return;
+    const now = ctx.currentTime;
+
+    // Deep sub-drop + harsh hazard buzz
+    for (const [type, startFreq, endFreq, peak] of [
+      ['sawtooth', 195, 38, 0.22],
+      ['square', 142, 32, 0.16],
+    ] as const) {
+      const osc = ctx.createOscillator();
+      osc.type = type;
+      osc.frequency.setValueAtTime(startFreq, now);
+      osc.frequency.exponentialRampToValueAtTime(endFreq, now + 0.34);
+
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(peak, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
+
+      osc.connect(gain);
+      gain.connect(this.sfxGain);
+      osc.onended = () => {
+        osc.disconnect();
+        gain.disconnect();
+      };
+      osc.start(now);
+      osc.stop(now + 0.38);
+    }
+
+    if (this.noiseBuffer) {
+      const burst = ctx.createBufferSource();
+      burst.buffer = this.noiseBuffer;
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(1400, now);
+      lp.frequency.exponentialRampToValueAtTime(180, now + 0.22);
+
+      const nGain = ctx.createGain();
+      nGain.gain.setValueAtTime(0.24, now);
+      nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+
+      burst.connect(lp);
+      lp.connect(nGain);
+      nGain.connect(this.sfxGain);
+      burst.onended = () => {
+        burst.disconnect();
+        lp.disconnect();
+        nGain.disconnect();
+      };
+      burst.start(now);
+      burst.stop(now + 0.25);
+    }
+  }
+
+  public playSpeedWarningSound(isFaster: boolean): void {
+    const ctx = this.ensureContext();
+    if (!this.sfxGain || (ctx.state as string) !== 'running') return;
+    const now = ctx.currentTime;
+
+    const freqs = isFaster ? [680, 920] : [640, 460];
+    freqs.forEach((f, idx) => {
+      const t0 = now + idx * 0.085;
+      const osc = ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(f, t0);
+
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.11, t0);
+      gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.075);
+
+      osc.connect(gain);
+      gain.connect(this.sfxGain!);
+      osc.onended = () => {
+        osc.disconnect();
+        gain.disconnect();
+      };
+      osc.start(t0);
+      osc.stop(t0 + 0.08);
+    });
+  }
+
+  public playSpeedShiftSound(isFaster: boolean): void {
+    const ctx = this.ensureContext();
+    if (!this.sfxGain || (ctx.state as string) !== 'running') return;
+    const now = ctx.currentTime;
+
+    const osc = ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(isFaster ? 440 : 880, now);
+    osc.frequency.exponentialRampToValueAtTime(isFaster ? 1180 : 310, now + 0.16);
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.14, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+
+    osc.connect(gain);
+    gain.connect(this.sfxGain);
+    osc.onended = () => {
+      osc.disconnect();
+      gain.disconnect();
+    };
+    osc.start(now);
+    osc.stop(now + 0.19);
+  }
 }
